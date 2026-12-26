@@ -314,6 +314,22 @@
         </div>
 
         <form id="add-drink-form" class="space-y-3.5">
+          <!-- Single Pour vs Cocktail / Mix Toggle -->
+          <div class="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-[#0c121d] p-1" role="group" aria-label="Drink type">
+            <button
+              type="button"
+              id="drink-mode-single"
+              aria-pressed="true"
+              class="rounded-lg bg-sky-500/20 px-3 py-2 text-xs font-semibold text-sky-200 transition"
+            >Single Pour</button>
+            <button
+              type="button"
+              id="drink-mode-mix"
+              aria-pressed="false"
+              class="rounded-lg px-3 py-2 text-xs font-semibold text-slate-400 hover:text-slate-200 transition"
+            >Cocktail / Mix</button>
+          </div>
+
           <!-- Name -->
           <div>
             <label for="drink-name-input" class="mb-1 block text-xs font-medium text-slate-300">
@@ -323,13 +339,13 @@
               id="drink-name-input"
               type="text"
               maxlength="48"
-              placeholder="e.g. Pale Ale, Shiraz, Gin &amp; Tonic"
+              placeholder="e.g. Pale Ale, Shiraz, Negroni"
               class="dark-input w-full rounded-xl px-3.5 text-sm placeholder:text-slate-500"
             >
           </div>
 
-          <!-- Amount (mL) + Quick Size Chips -->
-          <div>
+          <!-- Single Pour Fields -->
+          <div id="single-pour-fields">
             <div class="mb-1.5 flex items-center justify-between">
               <label for="drink-volume-input" class="text-xs font-medium text-slate-300">Amount (mL)</label>
               <span class="text-[11px] text-slate-500">Quick Australian pours</span>
@@ -340,9 +356,9 @@
                   id="drink-volume-input"
                   type="number"
                   inputmode="decimal"
-                  min="5"
+                  min="1"
                   max="5000"
-                  step="5"
+                  step="any"
                   value="375"
                   required
                   class="dark-input font-mono-num w-full rounded-xl pl-3.5 pr-11 text-sm font-medium"
@@ -357,7 +373,7 @@
                   inputmode="decimal"
                   min="0.1"
                   max="96"
-                  step="0.1"
+                  step="any"
                   value="4.8"
                   required
                   aria-label="Alcohol by volume percentage"
@@ -374,6 +390,48 @@
               <button type="button" class="chip-btn size-chip rounded-lg px-2.5 text-xs font-mono-num font-medium" data-ml="375" aria-pressed="true">375 mL</button>
               <button type="button" class="chip-btn size-chip rounded-lg px-2.5 text-xs font-mono-num font-medium" data-ml="425" aria-pressed="false">425 mL</button>
               <button type="button" class="chip-btn size-chip rounded-lg px-2.5 text-xs font-mono-num font-medium" data-ml="570" aria-pressed="false">570 mL</button>
+            </div>
+          </div>
+
+          <!-- Cocktail / Multi-Alcohol Builder Fields -->
+          <div id="cocktail-mix-fields" hidden class="space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-medium text-slate-300">Alcohol ingredients</span>
+              <span id="cocktail-total-summary" class="font-mono-num text-[11px] text-slate-400">45 mL · 33.3% eff.</span>
+            </div>
+
+            <div id="cocktail-ingredients-list" class="space-y-2"></div>
+
+            <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <button
+                type="button"
+                id="add-ingredient-btn"
+                class="inline-flex items-center gap-1 rounded-lg border border-dashed border-sky-400/40 bg-sky-500/10 px-2.5 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/20 transition"
+              >
+                <i data-lucide="plus" class="h-3.5 w-3.5" aria-hidden="true"></i>
+                <span>Add alcohol</span>
+              </button>
+              <button
+                type="button"
+                class="chip-btn quick-ing-btn rounded-lg px-2 text-[11px] font-mono-num"
+                data-label="Spirit"
+                data-ml="30"
+                data-abv="40"
+              >+30mL 40%</button>
+              <button
+                type="button"
+                class="chip-btn quick-ing-btn rounded-lg px-2 text-[11px] font-mono-num"
+                data-label="Liqueur"
+                data-ml="15"
+                data-abv="20"
+              >+15mL 20%</button>
+              <button
+                type="button"
+                class="chip-btn quick-ing-btn rounded-lg px-2 text-[11px] font-mono-num"
+                data-label="Prosecco"
+                data-ml="60"
+                data-abv="11.5"
+              >+60mL 11.5%</button>
             </div>
           </div>
 
@@ -762,8 +820,25 @@
       </button>
     </div>
 
-    <form id="preset-form" class="space-y-4 px-5 py-4">
+    <form id="preset-form" class="space-y-4 overflow-y-auto px-5 py-4">
       <input type="hidden" id="preset-edit-id">
+
+      <!-- Single vs Cocktail / Mix Toggle -->
+      <div class="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-[#0c121d] p-1" role="group" aria-label="Preset drink type">
+        <button
+          type="button"
+          id="preset-mode-single"
+          aria-pressed="true"
+          class="rounded-lg bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-200 transition"
+        >Single Pour</button>
+        <button
+          type="button"
+          id="preset-mode-mix"
+          aria-pressed="false"
+          class="rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-400 hover:text-slate-200 transition"
+        >Cocktail / Mix</button>
+      </div>
+
       <div>
         <label for="preset-name-input" class="mb-1 block text-xs font-medium text-slate-300">Preset Name</label>
         <input
@@ -771,20 +846,21 @@
           type="text"
           maxlength="40"
           required
-          placeholder="e.g. Pint Craft IPA"
+          placeholder="e.g. Negroni, Margarita, Pint IPA"
           class="dark-input w-full rounded-xl px-3.5 text-sm"
         >
       </div>
-      <div class="grid grid-cols-2 gap-3">
+
+      <div id="preset-single-fields" class="grid grid-cols-2 gap-3">
         <div>
           <label for="preset-volume-input" class="mb-1 block text-xs font-medium text-slate-300">Volume (mL)</label>
           <input
             id="preset-volume-input"
             type="number"
             inputmode="decimal"
-            min="5"
+            min="1"
             max="5000"
-            step="5"
+            step="any"
             required
             class="dark-input font-mono-num w-full rounded-xl px-3.5 text-sm"
           >
@@ -797,11 +873,24 @@
             inputmode="decimal"
             min="0.1"
             max="96"
-            step="0.1"
+            step="any"
             required
             class="dark-input font-mono-num w-full rounded-xl px-3.5 text-sm"
           >
         </div>
+      </div>
+
+      <div id="preset-mix-fields" hidden class="space-y-2.5">
+        <span class="block text-xs font-medium text-slate-300">Alcohol ingredients</span>
+        <div id="preset-ingredients-list" class="space-y-2"></div>
+        <button
+          type="button"
+          id="add-preset-ingredient-btn"
+          class="inline-flex items-center gap-1 rounded-lg border border-dashed border-sky-400/40 bg-sky-500/10 px-2.5 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/20 transition"
+        >
+          <i data-lucide="plus" class="h-3.5 w-3.5" aria-hidden="true"></i>
+          <span>Add alcohol</span>
+        </button>
       </div>
 
       <p id="preset-std-hint" class="font-mono-num text-xs text-sky-300">1.42 AU standard drinks</p>

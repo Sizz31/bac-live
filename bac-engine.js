@@ -57,6 +57,52 @@
     return calcEthanolGrams(volumeMl, abv) / AU_STD_DRINK_GRAMS;
   }
 
+  function normalizeIngredients(ingredients) {
+    if (!Array.isArray(ingredients)) return [];
+    return ingredients
+      .map((item) => {
+        if (!item || typeof item !== 'object') return null;
+        const volumeMl = Math.round(Math.max(0, Number(item.volumeMl) || 0) * 10) / 10;
+        const abv = Math.round(Math.max(0, Math.min(96, Number(item.abv) || 0)) * 10) / 10;
+        if (volumeMl <= 0 || abv <= 0) return null;
+        const label = String(item.label || '').trim().slice(0, 32);
+        return { label, volumeMl, abv };
+      })
+      .filter(Boolean);
+  }
+
+  function summarizeIngredients(ingredients) {
+    const clean = normalizeIngredients(ingredients);
+    const totalVolumeMl = Math.round(clean.reduce((s, i) => s + i.volumeMl, 0) * 10) / 10;
+    const grams = clean.reduce((s, i) => s + calcEthanolGrams(i.volumeMl, i.abv), 0);
+    const effectiveAbv =
+      totalVolumeMl > 0
+        ? Math.round((grams / (totalVolumeMl * ETHANOL_DENSITY_G_PER_ML)) * 1000) / 10
+        : 0;
+    return {
+      ingredients: clean,
+      totalVolumeMl,
+      effectiveAbv,
+      grams,
+      stdDrinks: grams / AU_STD_DRINK_GRAMS,
+    };
+  }
+
+  function calcDrinkEthanolGrams(drink) {
+    if (!drink || typeof drink !== 'object') return 0;
+    if (Array.isArray(drink.ingredients) && drink.ingredients.length > 0) {
+      return drink.ingredients.reduce(
+        (sum, ing) => sum + calcEthanolGrams(ing.volumeMl, ing.abv),
+        0
+      );
+    }
+    return calcEthanolGrams(drink.volumeMl, drink.abv);
+  }
+
+  function calcDrinkStandardDrinks(drink) {
+    return calcDrinkEthanolGrams(drink) / AU_STD_DRINK_GRAMS;
+  }
+
   /**
    * Antiderivative H(x) of clamp(x / T_a, 0, 1) used for exact analytical
    * convolution of uniform sipping over [t_s, t_e] with absorption window T_a.
@@ -123,9 +169,9 @@
     const defaultSipMin = Math.max(5, Number(profile.defaultSipMinutes) || 25);
 
     const validDrinks = (Array.isArray(drinks) ? drinks : [])
-      .filter((d) => d && Number.isFinite(Number(d.startTime)) && Number(d.volumeMl) > 0 && Number(d.abv) > 0)
+      .filter((d) => d && Number.isFinite(Number(d.startTime)) && calcDrinkEthanolGrams(d) > 0)
       .map((d) => {
-        const grams = calcEthanolGrams(d.volumeMl, d.abv);
+        const grams = calcDrinkEthanolGrams(d);
         const totalBacGain = grams / (weightKg * r * 10);
         const startMs = Number(d.startTime);
         const endMs = getEffectiveEndTime(d, now, defaultSipMin);
@@ -361,6 +407,10 @@
     getWidmarkR,
     calcEthanolGrams,
     calcStandardDrinks,
+    normalizeIngredients,
+    summarizeIngredients,
+    calcDrinkEthanolGrams,
+    calcDrinkStandardDrinks,
     cumulativeAbsorbedFraction,
     getEffectiveEndTime,
     simulate,

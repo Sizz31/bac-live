@@ -11,6 +11,9 @@
     DEFAULT_SAVED_DRINKS,
     AU_LEGAL_LIMIT,
     calcStandardDrinks,
+    normalizeIngredients,
+    summarizeIngredients,
+    calcDrinkStandardDrinks,
     simulate,
     getBacZone,
     toLocalDateKey,
@@ -20,6 +23,13 @@
 
   const MS_PER_MIN = 60_000;
   const LB_PER_KG = 2.2046226218;
+
+  function defaultCocktailIngredients() {
+    return [
+      { label: 'Spirit', volumeMl: 30, abv: 40 },
+      { label: 'Liqueur', volumeMl: 15, abv: 20 },
+    ];
+  }
 
   // Application state
   let state = {
@@ -33,6 +43,10 @@
   let ui = {
     activeTab: 'live', // 'live' | 'history'
     editingPresets: false,
+    drinkMode: 'single', // 'single' | 'mix'
+    mixIngredients: defaultCocktailIngredients(),
+    presetMode: 'single', // 'single' | 'mix'
+    presetIngredients: defaultCocktailIngredients(),
     startOffsetMode: '0', // '0' | '-15' | '-30' | '-60' | 'custom'
     finishMode: 'sipping', // 'sipping' | 'instant' | '20' | '40' | 'custom'
     finishModeManuallySet: false,
@@ -293,15 +307,131 @@
     return active;
   }
 
+  function isMixDrink(drink) {
+    return Boolean(drink && Array.isArray(drink.ingredients) && drink.ingredients.length > 0);
+  }
+
+  function formatDrinkBreakdown(drink) {
+    if (!isMixDrink(drink)) {
+      return `${drink.volumeMl} mL · ${drink.abv}%`;
+    }
+    return drink.ingredients
+      .map((ing) => {
+        const lbl = ing.label ? `${ing.label} ` : '';
+        return `${lbl}${ing.volumeMl}mL ${ing.abv}%`;
+      })
+      .join(' + ');
+  }
+
+  function formatDrinkCompactMeta(drink) {
+    if (!isMixDrink(drink)) {
+      return `${drink.volumeMl}mL · ${drink.abv}%`;
+    }
+    const n = drink.ingredients.length;
+    return `${n}x · ${drink.volumeMl}mL`;
+  }
+
+  function renderIngredientRowsHtml(list, scope) {
+    const canRemove = list.length > 1;
+    return list
+      .map((ing, idx) => {
+        const safeLabel = escapeHtml(ing.label || '');
+        return `
+          <div class="rounded-xl border border-white/[0.07] bg-[#0c121d] p-2.5" data-ing-row="${idx}">
+            <div class="flex items-center gap-1.5">
+              <input
+                type="text"
+                maxlength="32"
+                value="${safeLabel}"
+                placeholder="Alcohol ${idx + 1} (e.g. Gin, Cointreau)"
+                data-scope="${scope}"
+                data-ing-idx="${idx}"
+                data-ing-field="label"
+                aria-label="Alcohol ${idx + 1} name"
+                class="dark-input-compact min-w-0 flex-1 rounded-lg px-2.5 text-xs placeholder:text-slate-500"
+              >
+              ${
+                canRemove
+                  ? `<button
+                      type="button"
+                      data-action="remove-ingredient"
+                      data-scope="${scope}"
+                      data-ing-idx="${idx}"
+                      class="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-white/10 text-slate-400 hover:bg-red-500/20 hover:text-red-300 transition"
+                      aria-label="Remove alcohol ${idx + 1}"
+                    >
+                      <i data-lucide="x" class="h-3.5 w-3.5" aria-hidden="true"></i>
+                    </button>`
+                  : ''
+              }
+            </div>
+            <div class="mt-2 grid grid-cols-2 gap-2">
+              <div class="relative">
+                <input
+                  type="number"
+                  inputmode="decimal"
+                  min="1"
+                  max="2000"
+                  step="any"
+                  value="${ing.volumeMl}"
+                  data-scope="${scope}"
+                  data-ing-idx="${idx}"
+                  data-ing-field="volumeMl"
+                  aria-label="Alcohol ${idx + 1} volume in millilitres"
+                  class="dark-input-compact font-mono-num w-full rounded-lg pl-2.5 pr-9 text-xs font-medium"
+                >
+                <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">mL</span>
+              </div>
+              <div class="relative">
+                <input
+                  type="number"
+                  inputmode="decimal"
+                  min="0.1"
+                  max="96"
+                  step="any"
+                  value="${ing.abv}"
+                  data-scope="${scope}"
+                  data-ing-idx="${idx}"
+                  data-ing-field="abv"
+                  aria-label="Alcohol ${idx + 1} ABV percentage"
+                  class="dark-input-compact font-mono-num w-full rounded-lg pl-2.5 pr-11 text-xs font-medium"
+                >
+                <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">% ABV</span>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
   /**
    * Log a new drink. Automatically finishes an active sipping drink when logging
    * a current drink (or starting a new sipping drink).
    */
-  function logDrink({ name, volumeMl, abv, startTime, endTime, isSipping, saveAsPreset }) {
+  function logDrink({ name, volumeMl, abv, ingredients, startTime, endTime, isSipping, saveAsPreset }) {
     const now = Date.now();
-    const cleanVol = Math.max(5, Math.round(Number(volumeMl) * 10) / 10);
-    const cleanAbv = Math.max(0.1, Math.min(96, Math.round(Number(abv) * 10) / 10));
-    const cleanName = (name || '').trim() || `${cleanVol} mL · ${cleanAbv}%`;
+    const cleanIngredients = normalizeIngredients(ingredients);
+    const hasMix = cleanIngredients.length > 0;
+
+    let cleanVol;
+    let cleanAbv;
+    if (hasMix) {
+      const summary = summarizeIngredients(cleanIngredients);
+      cleanVol = summary.totalVolumeMl;
+      cleanAbv = summary.effectiveAbv;
+    } else {
+      cleanVol = Math.max(5, Math.round(Number(volumeMl) * 10) / 10);
+      cleanAbv = Math.max(0.1, Math.min(96, Math.round(Number(abv) * 10) / 10));
+    }
+
+    const defaultName = hasMix
+      ? cleanIngredients.length > 1
+        ? `Cocktail (${cleanIngredients.length} alcohols)`
+        : cleanIngredients[0].label || `${cleanVol} mL · ${cleanAbv}%`
+      : `${cleanVol} mL · ${cleanAbv}%`;
+
+    const cleanName = (name || '').trim() || defaultName;
     const start = Number.isFinite(startTime) ? startTime : now;
 
     // Auto-finish existing active drink if starting a new sipping drink or logging a new current drink
@@ -322,23 +452,32 @@
       sessionId: state.activeSessionId,
       dateKey: toLocalDateKey(start),
     };
+    if (hasMix) {
+      drink.ingredients = cleanIngredients;
+    }
 
     state.drinks.push(drink);
 
     if (saveAsPreset) {
-      const exists = state.savedDrinks.some(
-        (p) =>
+      const sig = hasMix ? JSON.stringify(cleanIngredients) : '';
+      const exists = state.savedDrinks.some((p) => {
+        const pSig = isMixDrink(p) ? JSON.stringify(normalizeIngredients(p.ingredients)) : '';
+        return (
           p.name.toLowerCase() === cleanName.toLowerCase() &&
           Number(p.volumeMl) === cleanVol &&
-          Number(p.abv) === cleanAbv
-      );
+          Number(p.abv) === cleanAbv &&
+          pSig === sig
+        );
+      });
       if (!exists) {
-        state.savedDrinks.push({
+        const newPreset = {
           id: generateId('preset'),
           name: cleanName,
           volumeMl: cleanVol,
           abv: cleanAbv,
-        });
+        };
+        if (hasMix) newPreset.ingredients = cleanIngredients;
+        state.savedDrinks.push(newPreset);
         renderSavedDrinks();
       }
     }
@@ -348,7 +487,7 @@
     if (ui.activeTab === 'history') renderHistoryTab();
     updateLiveView(Date.now());
 
-    const std = calcStandardDrinks(cleanVol, cleanAbv).toFixed(2);
+    const std = calcDrinkStandardDrinks(drink).toFixed(2);
     if (drink.isSipping) {
       showToast(`Started ${cleanName} (${std} std)`);
     } else {
@@ -358,11 +497,13 @@
 
   function quickAddSavedDrink(preset) {
     const now = Date.now();
-    const isShot = Number(preset.volumeMl) <= 60;
+    // Multi-alcohol cocktails default to sipping even if pure spirit volume <= 60 mL
+    const isShot = !isMixDrink(preset) && Number(preset.volumeMl) <= 60;
     logDrink({
       name: preset.name,
       volumeMl: preset.volumeMl,
       abv: preset.abv,
+      ingredients: isMixDrink(preset) ? preset.ingredients : null,
       startTime: now,
       endTime: isShot ? now : null,
       isSipping: !isShot,
@@ -754,10 +895,10 @@
     const paceMs = paceMin * MS_PER_MIN;
     const elapsedMs = Math.max(0, nowMs - active.startTime);
     const pct = Math.min(100, (elapsedMs / paceMs) * 100);
-    const std = calcStandardDrinks(active.volumeMl, active.abv).toFixed(1);
+    const std = calcDrinkStandardDrinks(active).toFixed(1);
 
     $('active-drink-title').textContent = active.name;
-    $('active-drink-meta').textContent = `${active.volumeMl} mL · ${active.abv}% · ${std} std`;
+    $('active-drink-meta').textContent = `${formatDrinkBreakdown(active)} · ${std} std`;
     $('active-drink-elapsed').textContent = formatElapsedMmSs(elapsedMs);
     $('active-drink-pace').textContent = `${String(paceMin).padStart(2, '0')}:00`;
     $('active-drink-progress').value = pct;
@@ -888,16 +1029,22 @@
 
     grid.innerHTML = state.savedDrinks
       .map((preset) => {
-        const std = calcStandardDrinks(preset.volumeMl, preset.abv).toFixed(1);
-        const isShot = Number(preset.volumeMl) <= 60;
-        const badgeText = isShot ? 'Instant' : 'Sip';
+        const std = calcDrinkStandardDrinks(preset).toFixed(1);
+        const mix = isMixDrink(preset);
+        const isShot = !mix && Number(preset.volumeMl) <= 60;
+        const badgeText = mix ? 'Mix' : isShot ? 'Instant' : 'Sip';
+        const badgeClass = mix
+          ? 'bg-emerald-500/15 text-emerald-300'
+          : isShot
+            ? 'bg-amber-500/15 text-amber-300'
+            : 'bg-sky-500/15 text-sky-300';
 
         if (ui.editingPresets) {
           return `
             <div class="preset-card flex flex-col justify-between rounded-xl p-3">
               <div>
                 <div class="truncate text-sm font-semibold text-slate-100">${escapeHtml(preset.name)}</div>
-                <div class="mt-0.5 font-mono-num text-[11px] text-slate-400">${preset.volumeMl} mL · ${preset.abv}%</div>
+                <div class="mt-0.5 font-mono-num text-[11px] text-slate-400">${escapeHtml(formatDrinkCompactMeta(preset))}</div>
               </div>
               <div class="mt-2.5 flex items-center gap-1.5">
                 <button
@@ -930,13 +1077,13 @@
           >
             <div class="flex w-full items-center justify-between gap-1">
               <span class="truncate text-[13px] font-semibold text-slate-100">${escapeHtml(preset.name)}</span>
-              <span class="shrink-0 rounded-md ${isShot ? 'bg-amber-500/15 text-amber-300' : 'bg-sky-500/15 text-sky-300'} px-1.5 py-0.5 text-[10px] font-semibold">
+              <span class="shrink-0 rounded-md ${badgeClass} px-1.5 py-0.5 text-[10px] font-semibold">
                 ${badgeText}
               </span>
             </div>
-            <div class="mt-2 flex w-full items-baseline justify-between gap-1">
-              <span class="font-mono-num whitespace-nowrap text-[11px] text-slate-400">${preset.volumeMl}mL · ${preset.abv}%</span>
-              <span class="font-mono-num whitespace-nowrap text-[11px] font-semibold text-slate-200">${std} std</span>
+            <div class="mt-2 flex w-full items-baseline justify-between gap-1.5">
+              <span class="font-mono-num min-w-0 truncate text-[11px] text-slate-400">${escapeHtml(formatDrinkCompactMeta(preset))}</span>
+              <span class="font-mono-num shrink-0 whitespace-nowrap text-[11px] font-semibold text-slate-200">${std} std</span>
             </div>
           </button>
         `;
@@ -947,20 +1094,76 @@
   }
 
   // =========================================================================
-  // Add a Drink Form Helpers
+  // Add a Drink Form Helpers (Single Pour + Cocktail / Mix)
   // =========================================================================
 
-  function syncAddFormPreview() {
-    const vol = Number($('drink-volume-input')?.value) || 0;
-    const abv = Number($('drink-abv-input')?.value) || 0;
-    const std = calcStandardDrinks(vol, abv);
-    const preview = $('form-std-preview');
-    if (preview) preview.textContent = `${std.toFixed(2)} AU std`;
+  function renderMixIngredients() {
+    const listEl = $('cocktail-ingredients-list');
+    if (!listEl) return;
+    listEl.innerHTML = renderIngredientRowsHtml(ui.mixIngredients, 'add');
+    refreshIcons();
+    syncAddFormPreview();
+  }
 
-    // Sync active quick size chip
-    document.querySelectorAll('.size-chip').forEach((btn) => {
-      btn.setAttribute('aria-pressed', String(Number(btn.dataset.ml) === vol));
-    });
+  function setDrinkMode(mode) {
+    ui.drinkMode = mode === 'mix' ? 'mix' : 'single';
+    const isMix = ui.drinkMode === 'mix';
+
+    const singleBtn = $('drink-mode-single');
+    const mixBtn = $('drink-mode-mix');
+    if (singleBtn && mixBtn) {
+      singleBtn.setAttribute('aria-pressed', String(!isMix));
+      mixBtn.setAttribute('aria-pressed', String(isMix));
+      singleBtn.className = `rounded-lg px-3 py-2 text-xs font-semibold transition ${
+        !isMix ? 'bg-sky-500/20 text-sky-200' : 'text-slate-400 hover:text-slate-200'
+      }`;
+      mixBtn.className = `rounded-lg px-3 py-2 text-xs font-semibold transition ${
+        isMix ? 'bg-sky-500/20 text-sky-200' : 'text-slate-400 hover:text-slate-200'
+      }`;
+    }
+
+    const singleFields = $('single-pour-fields');
+    const mixFields = $('cocktail-mix-fields');
+    if (singleFields) singleFields.hidden = isMix;
+    if (mixFields) mixFields.hidden = !isMix;
+
+    // Keep native required validation aligned with visible mode
+    const volIn = $('drink-volume-input');
+    const abvIn = $('drink-abv-input');
+    if (volIn) volIn.required = !isMix;
+    if (abvIn) abvIn.required = !isMix;
+
+    if (isMix) {
+      if (!ui.finishModeManuallySet) {
+        setFinishMode('sipping', false);
+      }
+      renderMixIngredients();
+    } else {
+      syncAddFormPreview();
+    }
+  }
+
+  function syncAddFormPreview() {
+    const preview = $('form-std-preview');
+
+    if (ui.drinkMode === 'mix') {
+      const summary = summarizeIngredients(ui.mixIngredients);
+      if (preview) preview.textContent = `${summary.stdDrinks.toFixed(2)} AU std`;
+      const mixSummary = $('cocktail-total-summary');
+      if (mixSummary) {
+        mixSummary.textContent = `${summary.totalVolumeMl} mL · ${summary.effectiveAbv}% eff.`;
+      }
+    } else {
+      const vol = Number($('drink-volume-input')?.value) || 0;
+      const abv = Number($('drink-abv-input')?.value) || 0;
+      const std = calcStandardDrinks(vol, abv);
+      if (preview) preview.textContent = `${std.toFixed(2)} AU std`;
+
+      // Sync active quick size chip
+      document.querySelectorAll('.size-chip').forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(Number(btn.dataset.ml) === vol));
+      });
+    }
 
     // Update submit button label
     const label = $('add-drink-submit-label');
@@ -1023,7 +1226,7 @@
 
     list.innerHTML = sessionDrinks
       .map((drink) => {
-        const std = calcStandardDrinks(drink.volumeMl, drink.abv).toFixed(2);
+        const std = calcDrinkStandardDrinks(drink).toFixed(2);
         const startVal = formatTimeInputValue(drink.startTime);
         const endVal = drink.endTime ? formatTimeInputValue(drink.endTime) : '';
         const isInstant = !drink.isSipping && drink.endTime <= drink.startTime + 30_000;
@@ -1043,7 +1246,7 @@
                   }
                 </div>
                 <p class="mt-0.5 font-mono-num text-[11px] text-slate-400">
-                  ${drink.volumeMl} mL · ${drink.abv}% · ${std} std
+                  ${escapeHtml(formatDrinkBreakdown(drink))} · ${std} std
                 </p>
               </div>
 
@@ -1136,7 +1339,7 @@
     const now = Date.now();
     const daySummaries = sortedKeys.map((dateKey) => {
       const drinks = byDate.get(dateKey).slice().sort((a, b) => a.startTime - b.startTime);
-      const totalStd = drinks.reduce((s, d) => s + calcStandardDrinks(d.volumeMl, d.abv), 0);
+      const totalStd = drinks.reduce((s, d) => s + calcDrinkStandardDrinks(d), 0);
 
       // Include any carryover drinks from up to 12 hours before earliest drink on this day
       const earliest = drinks[0].startTime;
@@ -1219,7 +1422,7 @@
 
         const drinkRows = day.drinks
           .map((dr) => {
-            const std = calcStandardDrinks(dr.volumeMl, dr.abv).toFixed(2);
+            const std = calcDrinkStandardDrinks(dr).toFixed(2);
             const timeRange = dr.isSipping
               ? `${formatTime(dr.startTime)} · Sipping`
               : dr.endTime && dr.endTime > dr.startTime + 30_000
@@ -1231,7 +1434,7 @@
                 <div class="min-w-0">
                   <p class="truncate text-xs font-medium text-slate-200">${escapeHtml(dr.name)}</p>
                   <p class="font-mono-num text-[11px] text-slate-400">
-                    ${dr.volumeMl} mL · ${dr.abv}% · ${timeRange}
+                    ${escapeHtml(formatDrinkBreakdown(dr))} · ${timeRange}
                   </p>
                 </div>
                 <div class="flex shrink-0 items-center gap-2">
@@ -1358,18 +1561,74 @@
     $('profile-elim-value').textContent = `${val.toFixed(3)}% / hr`;
   }
 
-  // Preset Modal
+  // Preset Modal (Single Pour + Cocktail / Mix)
+  function renderPresetIngredients() {
+    const listEl = $('preset-ingredients-list');
+    if (!listEl) return;
+    listEl.innerHTML = renderIngredientRowsHtml(ui.presetIngredients, 'preset');
+    refreshIcons();
+    updatePresetHint();
+  }
+
+  function setPresetMode(mode) {
+    ui.presetMode = mode === 'mix' ? 'mix' : 'single';
+    const isMix = ui.presetMode === 'mix';
+
+    const singleBtn = $('preset-mode-single');
+    const mixBtn = $('preset-mode-mix');
+    if (singleBtn && mixBtn) {
+      singleBtn.setAttribute('aria-pressed', String(!isMix));
+      mixBtn.setAttribute('aria-pressed', String(isMix));
+      singleBtn.className = `rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+        !isMix ? 'bg-sky-500/20 text-sky-200' : 'text-slate-400 hover:text-slate-200'
+      }`;
+      mixBtn.className = `rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+        isMix ? 'bg-sky-500/20 text-sky-200' : 'text-slate-400 hover:text-slate-200'
+      }`;
+    }
+
+    const singleFields = $('preset-single-fields');
+    const mixFields = $('preset-mix-fields');
+    if (singleFields) singleFields.hidden = isMix;
+    if (mixFields) mixFields.hidden = !isMix;
+
+    const volIn = $('preset-volume-input');
+    const abvIn = $('preset-abv-input');
+    if (volIn) volIn.required = !isMix;
+    if (abvIn) abvIn.required = !isMix;
+
+    if (isMix) {
+      renderPresetIngredients();
+    } else {
+      updatePresetHint();
+    }
+  }
+
   function openPresetDialog(preset = null) {
     $('preset-dialog-title').textContent = preset ? 'Edit Saved Drink' : 'New Saved Drink';
     $('preset-edit-id').value = preset ? preset.id : '';
     $('preset-name-input').value = preset ? preset.name : '';
     $('preset-volume-input').value = preset ? preset.volumeMl : 375;
     $('preset-abv-input').value = preset ? preset.abv : 4.8;
-    updatePresetHint();
+
+    if (preset && isMixDrink(preset)) {
+      ui.presetIngredients = preset.ingredients.map((i) => Object.assign({}, i));
+      setPresetMode('mix');
+    } else {
+      ui.presetIngredients = defaultCocktailIngredients();
+      setPresetMode('single');
+    }
+
     $('preset-dialog').showModal();
   }
 
   function updatePresetHint() {
+    if (ui.presetMode === 'mix') {
+      const summary = summarizeIngredients(ui.presetIngredients);
+      const count = summary.ingredients.length;
+      $('preset-std-hint').textContent = `${summary.stdDrinks.toFixed(2)} AU std · ${count} ${count === 1 ? 'alcohol' : 'alcohols'} · Starts sipping`;
+      return;
+    }
     const vol = Number($('preset-volume-input').value) || 0;
     const abv = Number($('preset-abv-input').value) || 0;
     const std = calcStandardDrinks(vol, abv).toFixed(2);
@@ -1416,28 +1675,50 @@
       }
 
       const validDrinks = data.drinks
-        .filter((d) => d && Number.isFinite(Number(d.startTime)) && Number(d.volumeMl) > 0 && Number(d.abv) > 0)
-        .map((d) => ({
-          id: String(d.id || generateId('drk')),
-          name: String(d.name || `${d.volumeMl} mL · ${d.abv}%`),
-          volumeMl: Number(d.volumeMl),
-          abv: Number(d.abv),
-          startTime: Number(d.startTime),
-          endTime: d.isSipping ? null : Number(d.endTime || d.startTime),
-          isSipping: Boolean(d.isSipping),
-          sessionId: String(d.sessionId || state.activeSessionId),
-          dateKey: String(d.dateKey || toLocalDateKey(Number(d.startTime))),
-        }));
+        .filter((d) => {
+          if (!d || !Number.isFinite(Number(d.startTime))) return false;
+          const ings = normalizeIngredients(d.ingredients);
+          return ings.length > 0 || (Number(d.volumeMl) > 0 && Number(d.abv) > 0);
+        })
+        .map((d) => {
+          const ings = normalizeIngredients(d.ingredients);
+          const hasMix = ings.length > 0;
+          const summary = hasMix ? summarizeIngredients(ings) : null;
+          const item = {
+            id: String(d.id || generateId('drk')),
+            name: String(d.name || `${d.volumeMl} mL · ${d.abv}%`),
+            volumeMl: hasMix ? summary.totalVolumeMl : Number(d.volumeMl),
+            abv: hasMix ? summary.effectiveAbv : Number(d.abv),
+            startTime: Number(d.startTime),
+            endTime: d.isSipping ? null : Number(d.endTime || d.startTime),
+            isSipping: Boolean(d.isSipping),
+            sessionId: String(d.sessionId || state.activeSessionId),
+            dateKey: String(d.dateKey || toLocalDateKey(Number(d.startTime))),
+          };
+          if (hasMix) item.ingredients = ings;
+          return item;
+        });
 
       const validPresets = Array.isArray(data.savedDrinks) && data.savedDrinks.length > 0
         ? data.savedDrinks
-            .filter((p) => p && p.name && Number(p.volumeMl) > 0 && Number(p.abv) > 0)
-            .map((p) => ({
-              id: String(p.id || generateId('preset')),
-              name: String(p.name),
-              volumeMl: Number(p.volumeMl),
-              abv: Number(p.abv),
-            }))
+            .filter((p) => {
+              if (!p || !p.name) return false;
+              const ings = normalizeIngredients(p.ingredients);
+              return ings.length > 0 || (Number(p.volumeMl) > 0 && Number(p.abv) > 0);
+            })
+            .map((p) => {
+              const ings = normalizeIngredients(p.ingredients);
+              const hasMix = ings.length > 0;
+              const summary = hasMix ? summarizeIngredients(ings) : null;
+              const presetItem = {
+                id: String(p.id || generateId('preset')),
+                name: String(p.name),
+                volumeMl: hasMix ? summary.totalVolumeMl : Number(p.volumeMl),
+                abv: hasMix ? summary.effectiveAbv : Number(p.abv),
+              };
+              if (hasMix) presetItem.ingredients = ings;
+              return presetItem;
+            })
         : state.savedDrinks;
 
       const confirmed = window.confirm(
@@ -1536,7 +1817,49 @@
       }
     });
 
-    // Add a Drink form
+    // Add a Drink form — Single Pour vs Cocktail / Mix
+    $('drink-mode-single').addEventListener('click', () => setDrinkMode('single'));
+    $('drink-mode-mix').addEventListener('click', () => setDrinkMode('mix'));
+
+    $('add-ingredient-btn').addEventListener('click', () => {
+      ui.mixIngredients.push({ label: '', volumeMl: 30, abv: 40 });
+      renderMixIngredients();
+    });
+
+    document.querySelectorAll('.quick-ing-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.mixIngredients.push({
+          label: btn.dataset.label || '',
+          volumeMl: Number(btn.dataset.ml) || 30,
+          abv: Number(btn.dataset.abv) || 40,
+        });
+        renderMixIngredients();
+      });
+    });
+
+    $('cocktail-ingredients-list').addEventListener('input', (e) => {
+      const input = e.target.closest('input[data-ing-field]');
+      if (!input) return;
+      const idx = Number(input.dataset.ingIdx);
+      const field = input.dataset.ingField;
+      if (!ui.mixIngredients[idx]) return;
+      if (field === 'label') {
+        ui.mixIngredients[idx].label = input.value;
+      } else {
+        ui.mixIngredients[idx][field] = input.value === '' ? '' : Number(input.value);
+      }
+      syncAddFormPreview();
+    });
+
+    $('cocktail-ingredients-list').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action="remove-ingredient"]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.ingIdx);
+      if (ui.mixIngredients.length <= 1) return;
+      ui.mixIngredients.splice(idx, 1);
+      renderMixIngredients();
+    });
+
     $('drink-volume-input').addEventListener('input', () => {
       const vol = Number($('drink-volume-input').value) || 0;
       if (!ui.finishModeManuallySet) {
@@ -1582,11 +1905,27 @@
       e.preventDefault();
       const now = Date.now();
       const name = $('drink-name-input').value;
-      const volumeMl = Number($('drink-volume-input').value);
-      const abv = Number($('drink-abv-input').value);
-      if (!Number.isFinite(volumeMl) || volumeMl <= 0 || !Number.isFinite(abv) || abv <= 0) {
-        showToast('Enter a valid volume and ABV %');
-        return;
+
+      let volumeMl = 0;
+      let abv = 0;
+      let ingredients = null;
+
+      if (ui.drinkMode === 'mix') {
+        const summary = summarizeIngredients(ui.mixIngredients);
+        if (summary.ingredients.length === 0 || summary.grams <= 0) {
+          showToast('Add at least one alcohol with valid mL and ABV %');
+          return;
+        }
+        ingredients = summary.ingredients;
+        volumeMl = summary.totalVolumeMl;
+        abv = summary.effectiveAbv;
+      } else {
+        volumeMl = Number($('drink-volume-input').value);
+        abv = Number($('drink-abv-input').value);
+        if (!Number.isFinite(volumeMl) || volumeMl <= 0 || !Number.isFinite(abv) || abv <= 0) {
+          showToast('Enter a valid volume and ABV %');
+          return;
+        }
       }
 
       let startTime = now;
@@ -1612,14 +1951,18 @@
 
       const saveAsPreset = $('remember-drink-toggle').checked;
 
-      logDrink({ name, volumeMl, abv, startTime, endTime, isSipping, saveAsPreset });
+      logDrink({ name, volumeMl, abv, ingredients, startTime, endTime, isSipping, saveAsPreset });
 
       // Reset form conveniences
       $('drink-name-input').value = '';
       $('remember-drink-toggle').checked = false;
       ui.finishModeManuallySet = false;
       setStartOffsetMode('0');
-      setFinishMode(volumeMl <= 60 ? 'instant' : 'sipping', false);
+      if (ui.drinkMode === 'mix') {
+        setFinishMode('sipping', false);
+      } else {
+        setFinishMode(volumeMl <= 60 ? 'instant' : 'sipping', false);
+      }
     });
 
     // Session Log actions (inline time edit, +1 repeat, finish, delete)
@@ -1633,11 +1976,12 @@
 
       if (action === 'repeat-drink') {
         const now = Date.now();
-        const isShot = drink.volumeMl <= 60;
+        const isShot = !isMixDrink(drink) && drink.volumeMl <= 60;
         logDrink({
           name: drink.name,
           volumeMl: drink.volumeMl,
           abv: drink.abv,
+          ingredients: isMixDrink(drink) ? drink.ingredients : null,
           startTime: now,
           endTime: isShot ? now : null,
           isSipping: !isShot,
@@ -1851,14 +2195,61 @@
     $('cancel-preset-btn').addEventListener('click', () => presetDialog.close());
     $('preset-volume-input').addEventListener('input', updatePresetHint);
     $('preset-abv-input').addEventListener('input', updatePresetHint);
+    $('preset-mode-single').addEventListener('click', () => setPresetMode('single'));
+    $('preset-mode-mix').addEventListener('click', () => setPresetMode('mix'));
+
+    $('add-preset-ingredient-btn').addEventListener('click', () => {
+      ui.presetIngredients.push({ label: '', volumeMl: 30, abv: 40 });
+      renderPresetIngredients();
+    });
+
+    $('preset-ingredients-list').addEventListener('input', (e) => {
+      const input = e.target.closest('input[data-ing-field]');
+      if (!input) return;
+      const idx = Number(input.dataset.ingIdx);
+      const field = input.dataset.ingField;
+      if (!ui.presetIngredients[idx]) return;
+      if (field === 'label') {
+        ui.presetIngredients[idx].label = input.value;
+      } else {
+        ui.presetIngredients[idx][field] = input.value === '' ? '' : Number(input.value);
+      }
+      updatePresetHint();
+    });
+
+    $('preset-ingredients-list').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action="remove-ingredient"]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.ingIdx);
+      if (ui.presetIngredients.length <= 1) return;
+      ui.presetIngredients.splice(idx, 1);
+      renderPresetIngredients();
+    });
 
     $('preset-form').addEventListener('submit', (e) => {
       e.preventDefault();
       const editId = $('preset-edit-id').value;
       const name = $('preset-name-input').value.trim();
-      const volumeMl = Math.max(5, Number($('preset-volume-input').value));
-      const abv = Math.max(0.1, Math.min(96, Number($('preset-abv-input').value)));
-      if (!name || !Number.isFinite(volumeMl) || !Number.isFinite(abv)) return;
+      if (!name) return;
+
+      let volumeMl = 0;
+      let abv = 0;
+      let ingredients = null;
+
+      if (ui.presetMode === 'mix') {
+        const summary = summarizeIngredients(ui.presetIngredients);
+        if (summary.ingredients.length === 0 || summary.grams <= 0) {
+          showToast('Add at least one alcohol with valid mL and ABV %');
+          return;
+        }
+        ingredients = summary.ingredients;
+        volumeMl = summary.totalVolumeMl;
+        abv = summary.effectiveAbv;
+      } else {
+        volumeMl = Math.max(5, Number($('preset-volume-input').value));
+        abv = Math.max(0.1, Math.min(96, Number($('preset-abv-input').value)));
+        if (!Number.isFinite(volumeMl) || !Number.isFinite(abv)) return;
+      }
 
       if (editId) {
         const existing = state.savedDrinks.find((p) => p.id === editId);
@@ -1866,14 +2257,21 @@
           existing.name = name;
           existing.volumeMl = volumeMl;
           existing.abv = abv;
+          if (ingredients) {
+            existing.ingredients = ingredients;
+          } else {
+            delete existing.ingredients;
+          }
         }
       } else {
-        state.savedDrinks.push({
+        const item = {
           id: generateId('preset'),
           name,
           volumeMl,
           abv,
-        });
+        };
+        if (ingredients) item.ingredients = ingredients;
+        state.savedDrinks.push(item);
       }
 
       persistState();
