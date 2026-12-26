@@ -1,0 +1,827 @@
+<!DOCTYPE html>
+<html lang="en-AU" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#090d14">
+  <meta name="description" content="BAC Live — Live Blood Alcohol Concentration estimator with minute-by-minute Widmark simulation, Australian standard drinks tracking, and local daily history.">
+
+  <!-- iOS Safari Add to Home Screen (Standalone PWA) -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="BAC Live">
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="manifest" href="./manifest.webmanifest">
+
+  <title>BAC Live — Live BAC Estimator</title>
+
+  <!-- Fonts: Inter + JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Tailwind CSS (CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            canvas: '#090d14',
+            surface: '#111826',
+            elevated: '#172033',
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Chart.js & Lucide Icons -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/lucide@0.468.0/dist/umd/lucide.min.js" defer></script>
+
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body class="min-h-dvh bg-[#090d14] text-slate-100 selection:bg-sky-500/30 selection:text-sky-100">
+
+  <!-- Sticky Top App Bar -->
+  <header class="sticky top-0 z-30 border-b border-white/[0.08] bg-[#090d14]/90 backdrop-blur-md safe-top">
+    <div class="mx-auto flex max-w-lg items-center justify-between px-4 pb-3 pt-1">
+      <div class="flex items-center gap-2.5">
+        <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800/90 border border-white/10" aria-hidden="true">
+          <svg viewBox="0 0 24 24" class="h-5 w-5 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
+            <path d="M12 18a3 3 0 0 1-3-3" opacity="0.65"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base font-semibold tracking-tight text-slate-100 leading-tight">BAC Live</h1>
+          <p class="text-[11px] text-slate-400 leading-tight" id="header-profile-summary">80 kg · Male · 0.015%/h</p>
+        </div>
+      </div>
+
+      <button
+        id="open-profile-btn"
+        type="button"
+        class="touch-target inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:border-white/20 transition"
+        aria-label="Open profile and simulation settings"
+      >
+        <i data-lucide="sliders-horizontal" class="h-4 w-4 text-sky-400" aria-hidden="true"></i>
+        <span>Profile</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main id="main-content" class="mx-auto max-w-lg px-4 pt-4 main-bottom-pad">
+
+    <!-- ==================== TAB 1: LIVE VIEW ==================== -->
+    <div id="panel-live" role="tabpanel" aria-labelledby="tab-live" class="space-y-4">
+
+      <!-- Currently Drinking Active Banner (hidden when no drink is actively being sipped) -->
+      <section id="active-drink-banner" hidden aria-label="Currently drinking" class="surface-card rounded-2xl p-4">
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="h-2 w-2 rounded-full bg-sky-400 live-dot" aria-hidden="true"></span>
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-sky-400">Currently Drinking</span>
+            </div>
+            <p id="active-drink-title" class="mt-1 truncate text-base font-semibold text-slate-100">Full-Strength Can</p>
+            <p id="active-drink-meta" class="text-xs text-slate-400">375 mL · 4.8% · 1.4 std</p>
+          </div>
+          <button
+            id="finish-active-drink-btn"
+            type="button"
+            class="touch-target shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 active:scale-[0.98] transition"
+          >
+            <i data-lucide="check" class="h-4 w-4" aria-hidden="true"></i>
+            <span>Finished Drink</span>
+          </button>
+        </div>
+
+        <div class="mt-3">
+          <div class="mb-1.5 flex items-center justify-between text-xs">
+            <span class="text-slate-400">Elapsed <span id="active-drink-elapsed" class="font-mono-num font-medium text-slate-200">00:00</span></span>
+            <span class="text-slate-400">Auto-finish at <span id="active-drink-pace" class="font-mono-num text-slate-300">25:00</span></span>
+          </div>
+          <label for="active-drink-progress" class="visually-hidden">Sipping progress</label>
+          <progress id="active-drink-progress" class="sip-progress" value="0" max="100"></progress>
+        </div>
+      </section>
+
+      <!-- Live BAC Radial Gauge + Stat Tiles -->
+      <section aria-label="Live BAC estimate" class="surface-card rounded-2xl px-4 pt-5 pb-4">
+        <div class="flex flex-col items-center">
+          <!-- Large SVG Radial Gauge -->
+          <div class="relative flex w-full max-w-[270px] items-center justify-center">
+            <svg
+              id="bac-gauge-svg"
+              viewBox="0 0 260 225"
+              class="w-full h-auto overflow-visible"
+              role="img"
+              aria-label="Estimated Blood Alcohol Concentration 0.000 percent, Sober"
+            >
+              <!-- Background track arc (270 deg sweep, center 130,130, r=100) -->
+              <path
+                id="gauge-track"
+                d=""
+                fill="none"
+                stroke="#1e293b"
+                stroke-width="18"
+                stroke-linecap="round"
+              />
+              <!-- Active BAC progress arc -->
+              <path
+                id="gauge-progress"
+                class="gauge-arc-progress"
+                d=""
+                fill="none"
+                stroke="#22c55e"
+                stroke-width="18"
+                stroke-linecap="round"
+              />
+              <!-- 0.05% Australian Legal Limit Marker -->
+              <g id="gauge-limit-marker">
+                <line
+                  id="gauge-limit-tick"
+                  x1="0" y1="0" x2="0" y2="0"
+                  stroke="#f59e0b"
+                  stroke-width="3"
+                  stroke-linecap="round"
+                />
+                <circle
+                  id="gauge-limit-dot"
+                  cx="0" cy="0" r="3.5"
+                  fill="#fbbf24"
+                  stroke="#090d14"
+                  stroke-width="1.5"
+                />
+                <text
+                  id="gauge-limit-label"
+                  x="0" y="0"
+                  fill="#fbbf24"
+                  font-size="11"
+                  font-weight="600"
+                  font-family="JetBrains Mono, monospace"
+                  text-anchor="middle"
+                >0.05%</text>
+              </g>
+              <!-- Scale min/max labels -->
+              <text x="48" y="214" fill="#64748b" font-size="10" font-family="JetBrains Mono, monospace" text-anchor="middle">0.00</text>
+              <text id="gauge-max-label" x="212" y="214" fill="#64748b" font-size="10" font-family="JetBrains Mono, monospace" text-anchor="middle">0.15%</text>
+            </svg>
+
+            <!-- Center Readout Overlay -->
+            <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center pt-5">
+              <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                <span id="live-clock-dot" class="h-1.5 w-1.5 rounded-full bg-emerald-400 live-dot" aria-hidden="true"></span>
+                <span>EST. BAC</span>
+                <span aria-hidden="true">·</span>
+                <span id="live-clock-text" class="font-mono-num">--:--:--</span>
+              </div>
+              <div
+                id="bac-value-display"
+                class="mt-1 font-mono-num text-[2.75rem] font-bold leading-none tracking-tight text-emerald-400"
+              >0.000%</div>
+              <div
+                id="bac-zone-label"
+                class="mt-2 rounded-full bg-emerald-500/15 px-3 py-0.5 text-xs font-semibold text-emerald-300"
+              >Sober</div>
+            </div>
+          </div>
+
+          <p id="bac-zone-detail" class="mt-1 text-center text-xs text-slate-400">
+            No alcohol estimated in system · AU limit 0.050%
+          </p>
+        </div>
+
+        <!-- 4 Live Stat Tiles -->
+        <div class="mt-4 grid grid-cols-2 gap-2.5">
+          <div class="surface-tile rounded-xl p-3">
+            <div class="flex items-center justify-between text-[11px] font-medium text-slate-400">
+              <span>Est. Peak BAC</span>
+              <i data-lucide="trending-up" class="h-3.5 w-3.5 text-slate-500" aria-hidden="true"></i>
+            </div>
+            <div id="stat-peak-bac" class="mt-1 font-mono-num text-lg font-semibold text-slate-100">0.000%</div>
+            <div id="stat-peak-time" class="text-[11px] text-slate-400">No drinks logged</div>
+          </div>
+
+          <div class="surface-tile rounded-xl p-3">
+            <div class="flex items-center justify-between text-[11px] font-medium text-slate-400">
+              <span>Under 0.05%</span>
+              <i data-lucide="shield-check" class="h-3.5 w-3.5 text-slate-500" aria-hidden="true"></i>
+            </div>
+            <div id="stat-under05-duration" class="mt-1 font-mono-num text-lg font-semibold text-emerald-400">Now</div>
+            <div id="stat-under05-time" class="text-[11px] text-slate-400">Below AU limit</div>
+          </div>
+
+          <div class="surface-tile rounded-xl p-3">
+            <div class="flex items-center justify-between text-[11px] font-medium text-slate-400">
+              <span>Est. Sober</span>
+              <i data-lucide="clock" class="h-3.5 w-3.5 text-slate-500" aria-hidden="true"></i>
+            </div>
+            <div id="stat-sober-duration" class="mt-1 font-mono-num text-lg font-semibold text-emerald-400">Now</div>
+            <div id="stat-sober-time" class="text-[11px] text-slate-400">At 0.000%</div>
+          </div>
+
+          <div class="surface-tile rounded-xl p-3">
+            <div class="flex items-center justify-between text-[11px] font-medium text-slate-400">
+              <span>AU Std Drinks</span>
+              <i data-lucide="cup-soda" class="h-3.5 w-3.5 text-slate-500" aria-hidden="true"></i>
+            </div>
+            <div id="stat-std-drinks" class="mt-1 font-mono-num text-lg font-semibold text-slate-100">0.0 std</div>
+            <div id="stat-drink-count" class="text-[11px] text-slate-400">0 drinks · 10g = 1 std</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Live BAC Over Time Chart -->
+      <section aria-labelledby="chart-heading" class="surface-card rounded-2xl p-4">
+        <div class="mb-2.5 flex items-center justify-between">
+          <div>
+            <h2 id="chart-heading" class="text-sm font-semibold text-slate-100">BAC Curve</h2>
+            <p class="text-[11px] text-slate-400">Continuous Widmark absorption &amp; elimination</p>
+          </div>
+          <div class="flex items-center gap-3 text-[11px] text-slate-400">
+            <span class="inline-flex items-center gap-1">
+              <span class="h-0.5 w-3 border-t-2 border-dashed border-amber-400 inline-block" aria-hidden="true"></span>
+              0.05%
+            </span>
+            <span class="inline-flex items-center gap-1">
+              <span class="h-2 w-2 rounded-full bg-sky-400 inline-block" aria-hidden="true"></span>
+              Now
+            </span>
+          </div>
+        </div>
+        <div class="relative h-52 w-full">
+          <canvas id="bac-chart" role="img" aria-label="Estimated Blood Alcohol Concentration over time chart"></canvas>
+        </div>
+      </section>
+
+      <!-- Saved Drinks Quick-Add Grid -->
+      <section aria-labelledby="saved-drinks-heading" class="surface-card rounded-2xl p-4">
+        <div class="mb-3 flex items-center justify-between gap-2">
+          <div>
+            <h2 id="saved-drinks-heading" class="text-sm font-semibold text-slate-100">Saved Drinks</h2>
+            <p class="text-[11px] text-slate-400">1-tap to start sipping (&gt;60 mL) or log instant shot</p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button
+              id="add-preset-btn"
+              type="button"
+              class="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 transition"
+            >
+              <i data-lucide="plus" class="h-3.5 w-3.5" aria-hidden="true"></i>
+              <span>New</span>
+            </button>
+            <button
+              id="toggle-edit-presets-btn"
+              type="button"
+              aria-pressed="false"
+              class="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 transition"
+            >
+              <i data-lucide="pencil" class="h-3.5 w-3.5" aria-hidden="true"></i>
+              <span>Edit</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="saved-drinks-grid" class="grid grid-cols-2 gap-2.5"></div>
+
+        <div id="edit-presets-footer" hidden class="mt-3 flex items-center justify-between border-t border-white/[0.08] pt-3">
+          <span class="text-xs text-slate-400">Tap edit or delete on any preset above</span>
+          <button
+            id="reset-presets-btn"
+            type="button"
+            class="text-xs font-medium text-sky-400 hover:text-sky-300 underline-offset-2 hover:underline"
+          >
+            Restore AU Defaults
+          </button>
+        </div>
+      </section>
+
+      <!-- Add a Drink Custom Form -->
+      <section aria-labelledby="add-drink-heading" class="surface-card rounded-2xl p-4">
+        <div class="mb-3 flex items-center justify-between">
+          <h2 id="add-drink-heading" class="text-sm font-semibold text-slate-100">Add a Drink</h2>
+          <span id="form-std-preview" class="font-mono-num rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-medium text-sky-300">
+            1.42 AU std
+          </span>
+        </div>
+
+        <form id="add-drink-form" class="space-y-3.5">
+          <!-- Name -->
+          <div>
+            <label for="drink-name-input" class="mb-1 block text-xs font-medium text-slate-300">
+              Drink name <span class="text-slate-500">(optional)</span>
+            </label>
+            <input
+              id="drink-name-input"
+              type="text"
+              maxlength="48"
+              placeholder="e.g. Pale Ale, Shiraz, Gin &amp; Tonic"
+              class="dark-input w-full rounded-xl px-3.5 text-sm placeholder:text-slate-500"
+            >
+          </div>
+
+          <!-- Amount (mL) + Quick Size Chips -->
+          <div>
+            <div class="mb-1.5 flex items-center justify-between">
+              <label for="drink-volume-input" class="text-xs font-medium text-slate-300">Amount (mL)</label>
+              <span class="text-[11px] text-slate-500">Quick Australian pours</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div class="relative">
+                <input
+                  id="drink-volume-input"
+                  type="number"
+                  inputmode="decimal"
+                  min="5"
+                  max="5000"
+                  step="5"
+                  value="375"
+                  required
+                  class="dark-input font-mono-num w-full rounded-xl pl-3.5 pr-11 text-sm font-medium"
+                >
+                <span class="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">mL</span>
+              </div>
+              <div class="relative">
+                <label for="drink-abv-input" class="visually-hidden">ABV percentage</label>
+                <input
+                  id="drink-abv-input"
+                  type="number"
+                  inputmode="decimal"
+                  min="0.1"
+                  max="96"
+                  step="0.1"
+                  value="4.8"
+                  required
+                  aria-label="Alcohol by volume percentage"
+                  class="dark-input font-mono-num w-full rounded-xl pl-3.5 pr-14 text-sm font-medium"
+                >
+                <span class="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">% ABV</span>
+              </div>
+            </div>
+
+            <div class="mt-2 flex flex-wrap gap-1.5" role="group" aria-label="Quick drink volume in millilitres">
+              <button type="button" class="chip-btn size-chip rounded-lg px-2.5 text-xs font-mono-num font-medium" data-ml="30" aria-pressed="false">30 mL</button>
+              <button type="button" class="chip-btn size-chip rounded-lg px-2.5 text-xs font-mono-num font-medium" data-ml="150" aria-pressed="false">150 mL</button>
+              <button type="button" class="chip-btn size-chip rounded-lg px-2.5 text-xs font-mono-num font-medium" data-ml="330" aria-pressed="false">330 mL</button>
+              <button type="button" class="chip-btn size-chip rounded-lg px-2.5 text-xs font-mono-num font-medium" data-ml="375" aria-pressed="true">375 mL</button>
+              <button type="button" class="chip-btn size-chip rounded-lg px-2.5 text-xs font-mono-num font-medium" data-ml="425" aria-pressed="false">425 mL</button>
+              <button type="button" class="chip-btn size-chip rounded-lg px-2.5 text-xs font-mono-num font-medium" data-ml="570" aria-pressed="false">570 mL</button>
+            </div>
+          </div>
+
+          <!-- Start Time -->
+          <div>
+            <span class="mb-1.5 block text-xs font-medium text-slate-300">Start time</span>
+            <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Start time quick options">
+              <button type="button" class="chip-btn start-chip rounded-lg px-2.5 text-xs font-medium" data-offset="0" aria-pressed="true">Now</button>
+              <button type="button" class="chip-btn start-chip rounded-lg px-2.5 text-xs font-medium" data-offset="-15" aria-pressed="false">-15m</button>
+              <button type="button" class="chip-btn start-chip rounded-lg px-2.5 text-xs font-medium" data-offset="-30" aria-pressed="false">-30m</button>
+              <button type="button" class="chip-btn start-chip rounded-lg px-2.5 text-xs font-medium" data-offset="-60" aria-pressed="false">-1h</button>
+              <div class="relative flex-1 min-w-[112px]">
+                <label for="drink-start-time-input" class="visually-hidden">Custom start time</label>
+                <input
+                  id="drink-start-time-input"
+                  type="time"
+                  class="dark-input font-mono-num w-full rounded-lg px-2.5 text-xs"
+                  aria-label="Start time picker"
+                >
+              </div>
+            </div>
+          </div>
+
+          <!-- Finish Mode -->
+          <div>
+            <span class="mb-1.5 block text-xs font-medium text-slate-300">Finish mode</span>
+            <div class="grid grid-cols-5 gap-1.5" role="group" aria-label="Finish mode options">
+              <button type="button" class="chip-btn finish-chip rounded-lg px-1.5 text-[11px] font-medium text-center" data-mode="sipping" aria-pressed="true">Sipping</button>
+              <button type="button" class="chip-btn finish-chip rounded-lg px-1.5 text-[11px] font-medium text-center" data-mode="instant" aria-pressed="false">Instant</button>
+              <button type="button" class="chip-btn finish-chip rounded-lg px-1.5 text-[11px] font-medium text-center" data-mode="20" aria-pressed="false">20m</button>
+              <button type="button" class="chip-btn finish-chip rounded-lg px-1.5 text-[11px] font-medium text-center" data-mode="40" aria-pressed="false">40m</button>
+              <button type="button" class="chip-btn finish-chip rounded-lg px-1.5 text-[11px] font-medium text-center" data-mode="custom" aria-pressed="false">Custom</button>
+            </div>
+
+            <div id="custom-end-time-wrap" hidden class="mt-2">
+              <label for="drink-end-time-input" class="mb-1 block text-xs text-slate-400">Finished at</label>
+              <input
+                id="drink-end-time-input"
+                type="time"
+                class="dark-input font-mono-num w-full rounded-xl px-3 text-sm"
+              >
+            </div>
+          </div>
+
+          <!-- Remember in Saved Drinks Toggle -->
+          <div class="flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#0c121d] px-3.5 py-2.5">
+            <label for="remember-drink-toggle" class="cursor-pointer text-xs font-medium text-slate-200 select-none">
+              Remember in Saved Drinks
+            </label>
+            <input
+              id="remember-drink-toggle"
+              type="checkbox"
+              class="h-5 w-5 cursor-pointer rounded border-slate-600 bg-slate-800"
+            >
+          </div>
+
+          <button
+            id="add-drink-submit-btn"
+            type="submit"
+            class="touch-target flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-sky-400 active:scale-[0.99] transition"
+          >
+            <i data-lucide="plus-circle" class="h-4 w-4" aria-hidden="true"></i>
+            <span id="add-drink-submit-label">Start Drinking</span>
+          </button>
+        </form>
+      </section>
+
+      <!-- Editable Session Log -->
+      <section aria-labelledby="session-log-heading" class="surface-card rounded-2xl p-4">
+        <div class="mb-3 flex items-center justify-between gap-2">
+          <div>
+            <h2 id="session-log-heading" class="text-sm font-semibold text-slate-100">Session Log</h2>
+            <p id="session-log-subtitle" class="text-[11px] text-slate-400">Adjust start/finish times inline, +1 repeat, or remove</p>
+          </div>
+          <button
+            id="new-session-btn"
+            type="button"
+            hidden
+            class="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition"
+          >
+            <i data-lucide="archive" class="h-3.5 w-3.5" aria-hidden="true"></i>
+            <span>Archive</span>
+          </button>
+        </div>
+
+        <ul id="session-log-list" class="space-y-2.5" role="list"></ul>
+
+        <div id="session-log-empty" class="rounded-xl border border-dashed border-white/10 px-4 py-6 text-center">
+          <p class="text-sm font-medium text-slate-300">No drinks in this session yet</p>
+          <p class="mt-1 text-xs text-slate-500">Tap a saved Australian drink above or log a custom pour to start live tracking.</p>
+        </div>
+      </section>
+
+      <!-- Disclaimer Footer Card -->
+      <footer class="rounded-2xl border border-amber-500/20 bg-amber-950/20 p-4 text-xs leading-relaxed text-amber-200/85">
+        <div class="flex items-start gap-2.5">
+          <i data-lucide="alert-triangle" class="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true"></i>
+          <div>
+            <p class="font-semibold text-amber-300">Estimate Only — Never Use to Decide If You Can Drive</p>
+            <p class="mt-1 text-amber-200/75">
+              BAC Live uses a mathematical Widmark simulation that cannot measure real blood alcohol concentration. Food, hydration, body composition, medications, liver function, and pour variations significantly affect actual BAC. Always use a calibrated breathalyser or choose safe alternative transport. In Australia, learner/provisional licences require 0.00% and full licences must remain under 0.05%.
+            </p>
+          </div>
+        </div>
+      </footer>
+    </div>
+
+    <!-- ==================== TAB 2: HISTORY & STATS ==================== -->
+    <div id="panel-history" role="tabpanel" aria-labelledby="tab-history" hidden class="space-y-4">
+
+      <!-- 7-Day & 30-Day Summary Stats -->
+      <section aria-labelledby="stats-summary-heading" class="space-y-3">
+        <h2 id="stats-summary-heading" class="text-sm font-semibold text-slate-200 px-0.5">Trends &amp; Averages</h2>
+
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <!-- 7-Day Card -->
+          <div class="surface-card rounded-2xl p-4">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold uppercase tracking-wider text-sky-400">Last 7 Days</span>
+              <span id="stat-7d-days" class="text-xs text-slate-400">0 drinking days</span>
+            </div>
+            <div class="mt-2.5 flex items-baseline gap-2">
+              <span id="stat-7d-total" class="font-mono-num text-2xl font-bold text-slate-100">0.0</span>
+              <span class="text-xs text-slate-400">AU std drinks</span>
+            </div>
+            <div class="mt-2.5 grid grid-cols-2 gap-2 border-t border-white/[0.07] pt-2.5 text-xs">
+              <div>
+                <div class="text-slate-500">Avg / day (7d)</div>
+                <div id="stat-7d-avg" class="font-mono-num font-semibold text-slate-200">0.0 std</div>
+              </div>
+              <div>
+                <div class="text-slate-500">Max Peak BAC</div>
+                <div id="stat-7d-peak" class="font-mono-num font-semibold text-slate-200">0.000%</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 30-Day Card -->
+          <div class="surface-card rounded-2xl p-4">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold uppercase tracking-wider text-slate-300">Last 30 Days</span>
+              <span id="stat-30d-days" class="text-xs text-slate-400">0 drinking days</span>
+            </div>
+            <div class="mt-2.5 flex items-baseline gap-2">
+              <span id="stat-30d-total" class="font-mono-num text-2xl font-bold text-slate-100">0.0</span>
+              <span class="text-xs text-slate-400">AU std drinks</span>
+            </div>
+            <div class="mt-2.5 grid grid-cols-2 gap-2 border-t border-white/[0.07] pt-2.5 text-xs">
+              <div>
+                <div class="text-slate-500">Avg / day (30d)</div>
+                <div id="stat-30d-avg" class="font-mono-num font-semibold text-slate-200">0.0 std</div>
+              </div>
+              <div>
+                <div class="text-slate-500">Max Peak BAC</div>
+                <div id="stat-30d-peak" class="font-mono-num font-semibold text-slate-200">0.000%</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Daily History Grouped by Date -->
+      <section aria-labelledby="daily-history-heading" class="space-y-2.5">
+        <div class="flex items-center justify-between px-0.5">
+          <h2 id="daily-history-heading" class="text-sm font-semibold text-slate-200">Daily Log</h2>
+          <span id="history-total-days-badge" class="text-xs text-slate-400">0 days recorded</span>
+        </div>
+
+        <div id="history-days-list" class="space-y-2.5"></div>
+
+        <div id="history-empty" class="surface-card rounded-2xl px-4 py-8 text-center">
+          <p class="text-sm font-medium text-slate-300">No history recorded yet</p>
+          <p class="mt-1 text-xs text-slate-500">Every drink you log is automatically grouped by date and saved locally in your browser.</p>
+        </div>
+      </section>
+
+      <!-- Data Backup & Restore (JSON Export / Import) -->
+      <section aria-labelledby="backup-heading" class="surface-card rounded-2xl p-4">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 id="backup-heading" class="text-sm font-semibold text-slate-100">Backup &amp; Storage</h2>
+            <p id="storage-engine-status" class="text-xs text-slate-400">Saved locally in browser IndexedDB</p>
+          </div>
+          <i data-lucide="hard-drive" class="h-4 w-4 text-slate-500" aria-hidden="true"></i>
+        </div>
+
+        <p class="mt-2 text-xs leading-relaxed text-slate-400">
+          Your drinks and profile never leave this device. Export a JSON backup anytime so your history stays safe across Safari updates or new phones.
+        </p>
+
+        <div class="mt-3.5 grid grid-cols-2 gap-2.5">
+          <button
+            id="export-json-btn"
+            type="button"
+            class="touch-target inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-slate-800 px-3 py-2.5 text-xs font-semibold text-slate-100 hover:bg-slate-700 transition"
+          >
+            <i data-lucide="download" class="h-4 w-4 text-sky-400" aria-hidden="true"></i>
+            <span>Export JSON</span>
+          </button>
+
+          <button
+            id="import-json-btn"
+            type="button"
+            class="touch-target inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-slate-800 px-3 py-2.5 text-xs font-semibold text-slate-100 hover:bg-slate-700 transition"
+          >
+            <i data-lucide="upload" class="h-4 w-4 text-emerald-400" aria-hidden="true"></i>
+            <span>Import JSON</span>
+          </button>
+          <input id="import-json-file" type="file" accept="application/json,.json" class="visually-hidden" aria-label="Choose JSON backup file to import">
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Fixed Mobile Bottom Navigation -->
+  <nav aria-label="Primary" class="bottom-nav fixed inset-x-0 bottom-0 z-30 safe-bottom">
+    <div class="mx-auto grid max-w-lg grid-cols-2 px-4 pt-1.5" role="tablist">
+      <button
+        id="tab-live"
+        type="button"
+        role="tab"
+        aria-selected="true"
+        aria-controls="panel-live"
+        class="tab-btn touch-target flex flex-col items-center justify-center gap-1 py-1.5 text-xs font-medium"
+      >
+        <i data-lucide="activity" class="h-5 w-5" aria-hidden="true"></i>
+        <span>Live BAC</span>
+      </button>
+
+      <button
+        id="tab-history"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panel-history"
+        class="tab-btn touch-target flex flex-col items-center justify-center gap-1 py-1.5 text-xs font-medium"
+      >
+        <i data-lucide="calendar-days" class="h-5 w-5" aria-hidden="true"></i>
+        <span>History &amp; Stats</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Live Status Toast (Centralized polite region) -->
+  <div
+    id="toast-region"
+    role="status"
+    aria-live="polite"
+    aria-atomic="true"
+    class="toast-container pointer-events-none fixed inset-x-0 z-40 flex justify-center px-4"
+  ></div>
+
+  <!-- ==================== PROFILE MODAL (<dialog>) ==================== -->
+  <dialog id="profile-dialog" class="app-dialog" closedby="any" aria-labelledby="profile-dialog-title">
+    <div class="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+      <div>
+        <h2 id="profile-dialog-title" class="text-base font-semibold text-slate-100">Profile &amp; Physiology</h2>
+        <p class="text-xs text-slate-400">Calibrates Widmark simulation parameters</p>
+      </div>
+      <button
+        type="button"
+        id="close-profile-btn"
+        class="touch-target flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+        aria-label="Close profile settings"
+      >
+        <i data-lucide="x" class="h-5 w-5" aria-hidden="true"></i>
+      </button>
+    </div>
+
+    <form id="profile-form" class="space-y-4 overflow-y-auto px-5 py-4">
+      <!-- Weight + kg/lb toggle -->
+      <div>
+        <div class="mb-1.5 flex items-center justify-between">
+          <label for="profile-weight-input" class="text-xs font-medium text-slate-300">Body Weight</label>
+          <div class="inline-flex rounded-lg border border-white/10 bg-[#0c121d] p-0.5" role="group" aria-label="Weight unit">
+            <button type="button" id="unit-kg-btn" class="rounded-md px-2.5 py-1 text-xs font-semibold transition" aria-pressed="true">kg</button>
+            <button type="button" id="unit-lb-btn" class="rounded-md px-2.5 py-1 text-xs font-semibold transition" aria-pressed="false">lb</button>
+          </div>
+        </div>
+        <div class="relative">
+          <input
+            id="profile-weight-input"
+            type="number"
+            inputmode="decimal"
+            min="30"
+            max="550"
+            step="0.5"
+            value="80"
+            required
+            class="dark-input font-mono-num w-full rounded-xl pl-3.5 pr-12 text-sm font-medium"
+          >
+          <span id="profile-weight-unit-suffix" class="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">kg</span>
+        </div>
+      </div>
+
+      <!-- Biological Sex (Widmark r) -->
+      <div>
+        <span class="mb-1.5 block text-xs font-medium text-slate-300">Biological Sex (Widmark distribution ratio)</span>
+        <div class="grid grid-cols-2 gap-2" role="group" aria-label="Biological sex">
+          <button type="button" class="chip-btn sex-chip rounded-xl px-3 py-2.5 text-xs font-medium" data-sex="male" aria-pressed="true">
+            Male <span class="font-mono-num text-slate-400">(r = 0.68)</span>
+          </button>
+          <button type="button" class="chip-btn sex-chip rounded-xl px-3 py-2.5 text-xs font-medium" data-sex="female" aria-pressed="false">
+            Female <span class="font-mono-num text-slate-400">(r = 0.55)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Absorption Speed -->
+      <div>
+        <span class="mb-1.5 block text-xs font-medium text-slate-300">Absorption Speed</span>
+        <div class="grid grid-cols-3 gap-2" role="group" aria-label="Absorption speed in minutes">
+          <button type="button" class="chip-btn abs-chip flex flex-col items-center rounded-xl py-2 text-xs font-medium" data-abs="20" aria-pressed="false">
+            <span class="font-mono-num font-semibold">20 min</span>
+            <span class="text-[10px] text-slate-400">Empty</span>
+          </button>
+          <button type="button" class="chip-btn abs-chip flex flex-col items-center rounded-xl py-2 text-xs font-medium" data-abs="30" aria-pressed="true">
+            <span class="font-mono-num font-semibold">30 min</span>
+            <span class="text-[10px] text-slate-400">Normal</span>
+          </button>
+          <button type="button" class="chip-btn abs-chip flex flex-col items-center rounded-xl py-2 text-xs font-medium" data-abs="45" aria-pressed="false">
+            <span class="font-mono-num font-semibold">45 min</span>
+            <span class="text-[10px] text-slate-400">With food</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Elimination Rate Slider -->
+      <div>
+        <div class="mb-1.5 flex items-center justify-between">
+          <label for="profile-elim-slider" class="text-xs font-medium text-slate-300">Elimination Rate</label>
+          <span id="profile-elim-value" class="font-mono-num text-xs font-semibold text-sky-300">0.015% / hr</span>
+        </div>
+        <input
+          id="profile-elim-slider"
+          type="range"
+          min="0.012"
+          max="0.020"
+          step="0.001"
+          value="0.015"
+          class="w-full cursor-pointer"
+        >
+        <div class="mt-1 flex justify-between font-mono-num text-[10px] text-slate-500">
+          <span>0.012% (slower)</span>
+          <span>0.015% (avg)</span>
+          <span>0.020% (faster)</span>
+        </div>
+      </div>
+
+      <!-- Default Sip Pace -->
+      <div>
+        <span class="mb-1.5 block text-xs font-medium text-slate-300">Default Sip Pace (auto-finish)</span>
+        <div class="grid grid-cols-4 gap-2" role="group" aria-label="Default sip pace in minutes">
+          <button type="button" class="chip-btn pace-chip rounded-xl py-2 font-mono-num text-xs font-medium" data-pace="15" aria-pressed="false">15m</button>
+          <button type="button" class="chip-btn pace-chip rounded-xl py-2 font-mono-num text-xs font-medium" data-pace="25" aria-pressed="true">25m</button>
+          <button type="button" class="chip-btn pace-chip rounded-xl py-2 font-mono-num text-xs font-medium" data-pace="35" aria-pressed="false">35m</button>
+          <button type="button" class="chip-btn pace-chip rounded-xl py-2 font-mono-num text-xs font-medium" data-pace="45" aria-pressed="false">45m</button>
+        </div>
+      </div>
+
+      <div class="flex justify-end gap-2 border-t border-white/[0.08] pt-4">
+        <button
+          type="button"
+          id="cancel-profile-btn"
+          class="touch-target rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+        >Cancel</button>
+        <button
+          type="submit"
+          class="touch-target rounded-xl bg-sky-500 px-5 py-2.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+        >Save Profile</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ==================== EDIT / ADD PRESET MODAL (<dialog>) ==================== -->
+  <dialog id="preset-dialog" class="app-dialog" closedby="any" aria-labelledby="preset-dialog-title">
+    <div class="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+      <h2 id="preset-dialog-title" class="text-base font-semibold text-slate-100">Edit Saved Drink</h2>
+      <button
+        type="button"
+        id="close-preset-btn"
+        class="touch-target flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+        aria-label="Close saved drink editor"
+      >
+        <i data-lucide="x" class="h-5 w-5" aria-hidden="true"></i>
+      </button>
+    </div>
+
+    <form id="preset-form" class="space-y-4 px-5 py-4">
+      <input type="hidden" id="preset-edit-id">
+      <div>
+        <label for="preset-name-input" class="mb-1 block text-xs font-medium text-slate-300">Preset Name</label>
+        <input
+          id="preset-name-input"
+          type="text"
+          maxlength="40"
+          required
+          placeholder="e.g. Pint Craft IPA"
+          class="dark-input w-full rounded-xl px-3.5 text-sm"
+        >
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label for="preset-volume-input" class="mb-1 block text-xs font-medium text-slate-300">Volume (mL)</label>
+          <input
+            id="preset-volume-input"
+            type="number"
+            inputmode="decimal"
+            min="5"
+            max="5000"
+            step="5"
+            required
+            class="dark-input font-mono-num w-full rounded-xl px-3.5 text-sm"
+          >
+        </div>
+        <div>
+          <label for="preset-abv-input" class="mb-1 block text-xs font-medium text-slate-300">ABV (%)</label>
+          <input
+            id="preset-abv-input"
+            type="number"
+            inputmode="decimal"
+            min="0.1"
+            max="96"
+            step="0.1"
+            required
+            class="dark-input font-mono-num w-full rounded-xl px-3.5 text-sm"
+          >
+        </div>
+      </div>
+
+      <p id="preset-std-hint" class="font-mono-num text-xs text-sky-300">1.42 AU standard drinks</p>
+
+      <div class="flex justify-end gap-2 border-t border-white/[0.08] pt-4">
+        <button
+          type="button"
+          id="cancel-preset-btn"
+          class="touch-target rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+        >Cancel</button>
+        <button
+          type="submit"
+          class="touch-target rounded-xl bg-sky-500 px-5 py-2.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+        >Save Preset</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="./bac-engine.js"></script>
+  <script src="./db.js"></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>
